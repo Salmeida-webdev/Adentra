@@ -1,12 +1,10 @@
 # Adentra
 
-Painel demonstrativo de recrutamento e seleção com perfis de acesso, pipeline de candidaturas, critérios explícitos e revisão humana. Os dados de demonstração são fictícios.
+Painel demonstrativo de recrutamento e seleção, com vagas públicas, formulário de candidatura, perfis internos, avaliações e histórico. Os dados iniciais são fictícios.
 
-## Código e execução
+## Execução e deploy
 
-Este repositório contém o código-fonte do Site Adentra na versão 18, baseado em Vinext, com armazenamento Cloudflare D1 (`DB`) e R2 (`BUCKET`). O identificador do Site e os bindings estão em `.openai/hosting.json`. A publicação é gerenciada pelo Sites; versionar este código no GitHub não altera o Site publicado.
-
-Requer Node.js 22.13 ou superior. Para instalar e verificar localmente:
+O aplicativo usa Next.js 16, Netlify Database (Postgres) e Netlify Blobs. Requer Node.js 22.13 ou superior.
 
 ```bash
 npm ci
@@ -14,10 +12,10 @@ npx tsc --noEmit
 npm run build
 ```
 
-O ambiente publicado precisa das variáveis privadas `ADENTRA_LOGIN_PASSWORD` e `ADENTRA_SESSION_SECRET`. A primeira define a senha de acesso aos perfis demonstrativos; a segunda assina os cookies de sessão. Configure os valores no ambiente do Site. Não grave senhas, tokens, segredos ou arquivos `.env` no repositório.
+O deploy na Netlify usa `netlify.toml`. As migrações em `netlify/database/migrations` criam as tabelas e restauram os registros demonstrativos do Site anterior. A identidade pessoal do proprietário foi removida do snapshot versionado; o login da Netlify cria o usuário interno quando ele acessa o painel. O snapshot não inclui currículos porque nenhum registro antigo possui anexo.
 
-Na tela de entrada, selecione Camila Duarte (administradora), Marina Lopes (recrutadora) ou Paula Nascimento (gestora), e digite a senha. O servidor valida a senha com `ADENTRA_LOGIN_PASSWORD`; o navegador não recebe seu valor pelo código-fonte.
+Configure na Netlify as variáveis privadas `ADENTRA_LOGIN_PASSWORD` e `ADENTRA_SESSION_SECRET` (segredo aleatório com ao menos 32 caracteres). A senha nunca deve estar no repositório. O painel permite os perfis demonstrativos exibidos na tela de entrada; o cookie de sessão é assinado no servidor. A página de cada vaga e a candidatura são públicas.
 
-As instruções anteriores deste README descreviam uma migração planejada para Netlify e um Worker de dados separado. Esses componentes não fazem parte deste checkout do Sites e exigem trabalho próprio antes de uso.
+Para trabalhar localmente com o banco, use `netlify dev` e aplique as migrações com `netlify database migrations apply`.
 
 Desenvolvido por LMX Soluções Digitais/Segundo Almeida.

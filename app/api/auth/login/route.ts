@@ -1,6 +1,4 @@
-import { env } from "cloudflare:workers";
 import { createSession } from "../../../adentra-session";
-import { getChatGPTUser } from "../../../chatgpt-auth";
 import { demoProfileByEmail } from "../../../../lib/demo-profiles";
 
 function constantTimeEqual(left: string, right: string) {
@@ -14,8 +12,6 @@ function constantTimeEqual(left: string, right: string) {
 }
 
 export async function POST(request: Request) {
-  const user = await getChatGPTUser();
-  if (!user) return Response.json({ error: "Acesse o Adentra para continuar." }, { status: 401 });
   const origin = request.headers.get("origin");
   if (origin && origin !== new URL(request.url).origin) return Response.json({ error: "Solicitação inválida." }, { status: 403 });
 
@@ -26,8 +22,8 @@ export async function POST(request: Request) {
   const email = typeof body.email === "string" ? body.email.trim().toLowerCase().slice(0, 254) : "";
   const password = typeof body.password === "string" ? body.password.slice(0, 256) : "";
   const profile = demoProfileByEmail(email);
-  const configuredPassword = env.ADENTRA_LOGIN_PASSWORD;
-  if (!configuredPassword || !env.ADENTRA_SESSION_SECRET) {
+  const configuredPassword = process.env.ADENTRA_LOGIN_PASSWORD;
+  if (!configuredPassword || !process.env.ADENTRA_SESSION_SECRET) {
     return Response.json({ error: "O acesso ao Adentra ainda não foi configurado." }, { status: 503 });
   }
   if (!profile || !password || !constantTimeEqual(password, configuredPassword)) {
@@ -35,6 +31,6 @@ export async function POST(request: Request) {
   }
 
   return new Response(JSON.stringify({ ok: true }), {
-    headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "Set-Cookie": await createSession(user.userId, profile) },
+    headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "Set-Cookie": await createSession(profile) },
   });
 }

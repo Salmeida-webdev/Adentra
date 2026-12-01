@@ -1,11 +1,11 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- Validação defensiva de payloads JSON recebidos na API. */
-import { env } from "cloudflare:workers";
 import { getAdentraSession } from "../../adentra-session";
-import { getChatGPTUser } from "../../chatgpt-auth";
+import { database, type Database, type PreparedStatement } from "../../../lib/database";
+import { deleteResume } from "../../../lib/resume-store";
 
-type Role = "admin" | "recruiter" | "manager";
+type Role = "admin" | "recruiter" | "manager" | "candidate";
 type Actor = { id: string; name: string; email: string; role: Role; previousRole: string | null };
-type D1 = NonNullable<Cloudflare.Env["DB"]>;
+type D1 = Database;
 type Body = Record<string, unknown>;
 
 const stageNames: Record<string, string> = {
@@ -53,11 +53,6 @@ const demoApplications = [
   {id:"a_luana",vacancyId:"v_data_analyst",candidateId:"c_luana",stage:"received",days:7}
 ];
 
-function database(): D1 {
-  if (!env.DB) throw new Error("Banco Cloudflare D1 não está conectado nesta versão.");
-  return env.DB;
-}
-
 function parseJson<T>(value: unknown, fallback: T): T {
   if (typeof value !== "string") return fallback;
   try { return JSON.parse(value) as T; } catch { return fallback; }
@@ -66,19 +61,17 @@ function parseJson<T>(value: unknown, fallback: T): T {
 function dateAgo(days: number) { return new Date(Date.now() - days * 86400000).toISOString(); }
 function json(value: unknown, status = 200) { return Response.json(value, { status }); }
 function text(value: unknown, max = 2000) { return typeof value === "string" ? value.trim().slice(0, max) : ""; }
-function isRole(role: string): role is Role { return role === "admin" || role === "recruiter" || role === "manager"; }
 
 async function actorFor(db: D1): Promise<Actor> {
-  const user = await getChatGPTUser();
-  const session = user ? await getAdentraSession(user.userId) : null;
-  if (!user || !session) throw new Response("Entre com seu e-mail e senha do Adentra para continuar.", { status: 401 });
-  await db.prepare("INSERT OR IGNORE INTO users (id, chatgpt_id, email, name, role) VALUES (?, ?, ?, ?, 'admin')")
-    .bind(user.userId, user.userId, user.email, user.displayName).run();
+  const session = await getAdentraSession();
+  if (!session) throw new Response("Entre com seu e-mail e senha do Adentra para continuar.", { status: 401 });
+  await db.prepare("INSERT OR IGNORE INTO users (id, chatgpt_id, email, name, role) VALUES (?, ?, ?, ?, ?)")
+    .bind(session.userId, session.userId, session.email, session.name, session.role).run();
   await db.prepare("UPDATE users SET email = ?, name = ?, updated_at = CURRENT_TIMESTAMP WHERE chatgpt_id = ?")
-    .bind(user.email, user.displayName, user.userId).run();
+    .bind(session.email, session.name, session.userId).run();
   const profile = await db.prepare("SELECT id FROM users WHERE chatgpt_id = ?")
-    .bind(user.userId).first<{id:string}>();
-  if (!profile || !isRole(session.role)) throw new Response("Perfil de acesso inválido.", { status: 403 });
+    .bind(session.userId).first<{id:string}>();
+  if (!profile) throw new Response("Perfil de acesso inválido.", { status: 403 });
   return { id: profile.id, email: session.email, name: session.name, role: session.role, previousRole: null };
 }
 
@@ -90,7 +83,7 @@ async function audit(db: D1, actor: Actor, action: string, entity: string, entit
 async function seed(db: D1, actor: Actor) {
   const existing = await db.prepare("SELECT COUNT(*) AS total FROM vacancies").first<{total:number}>();
   if ((existing?.total ?? 0) > 0) return;
-  const work: D1PreparedStatement[] = [];
+  const work: PreparedStatement[] = [];
   for (const v of demoVacancies) {
     work.push(db.prepare(`INSERT OR IGNORE INTO vacancies (id, slug, title, area, manager, description, location, work_mode, contract_type, salary_min, salary_max, status, requirements_json, stages_json, created_by, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
@@ -205,9 +198,16 @@ function requireRole(actor: Actor, allowed: Role[]) {
   if (!allowed.includes(actor.role)) throw new Response("Seu perfil não permite esta ação.", {status:403});
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
     const db = database();
+    const publicSlug = new URL(request.url).searchParams.get("vacancy")?.slice(0, 120);
+    if (publicSlug) {
+      const vacancy = await db.prepare("SELECT id, slug, title, area, manager, description, location, work_mode, contract_type, salary_min, salary_max, status, requirements_json, stages_json FROM vacancies WHERE slug = ? AND status = 'open'")
+        .bind(publicSlug).first<Record<string, unknown>>();
+      if (!vacancy) return json({ error: "Vaga não encontrada." }, 404);
+      return json({ vacancies: [{ ...vacancy, requirements: parseJson(vacancy.requirements_json, []), stages: parseJson(vacancy.stages_json, []) }] });
+    }
     const actor = await actorFor(db);
     return json(await bootstrap(db, actor));
   } catch (error) {
@@ -219,10 +219,14 @@ export async function GET() {
 export async function POST(request: Request) {
   let body: Body = {};
   try {
+    const origin = request.headers.get("origin");
+    if (origin && origin !== new URL(request.url).origin) return json({error:"Solicitação inválida."},403);
     body = await request.json() as Body;
     const db = database();
-    const actor = await actorFor(db);
     const action = text(body.action, 50);
+    const actor = action === "apply"
+      ? { id: "public-application", name: "Candidato", email: "", role: "candidate" as const, previousRole: null }
+      : await actorFor(db);
 
     if (action === "set-role") {
       return json({error:"Para trocar de perfil, saia e selecione outro acesso na tela inicial."},403);
@@ -404,7 +408,7 @@ export async function POST(request: Request) {
       await db.prepare("DELETE FROM applications WHERE id = ?").bind(appId).run();
       const remaining=await db.prepare("SELECT COUNT(*) AS total FROM applications WHERE candidate_id = ?").bind(candidateId).first<{total:number}>();
       if((remaining?.total??0)===0) {
-        if(candidate?.resume_key && env.BUCKET) await env.BUCKET.delete(candidate.resume_key);
+        if(candidate?.resume_key) await deleteResume(candidate.resume_key);
         await db.prepare("DELETE FROM candidates WHERE id = ?").bind(candidateId).run();
       }
       return json({ok:true});

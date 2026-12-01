@@ -1,5 +1,6 @@
 import { createSession } from "../../../adentra-session";
 import { demoProfileByEmail } from "../../../../lib/demo-profiles";
+import { hasSameOrigin } from "../../../../lib/request-origin";
 
 function constantTimeEqual(left: string, right: string) {
   const a = new TextEncoder().encode(left);
@@ -12,8 +13,7 @@ function constantTimeEqual(left: string, right: string) {
 }
 
 export async function POST(request: Request) {
-  const origin = request.headers.get("origin");
-  if (origin && origin !== new URL(request.url).origin) return Response.json({ error: "Solicitação inválida." }, { status: 403 });
+  if (!hasSameOrigin(request)) return Response.json({ error: "Solicitação inválida." }, { status: 403 });
 
   let body: { email?: unknown; password?: unknown };
   try { body = await request.json() as typeof body; }

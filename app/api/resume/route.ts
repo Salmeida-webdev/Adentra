@@ -1,12 +1,12 @@
 import { getAdentraSession } from "../../adentra-session";
 import { database } from "../../../lib/database";
 import { loadResume, saveResume } from "../../../lib/resume-store";
+import { hasSameOrigin } from "../../../lib/request-origin";
 
 export const runtime = "nodejs";
 
 export async function POST(request: Request) {
-  const origin = request.headers.get("origin");
-  if (origin && origin !== new URL(request.url).origin) return Response.json({error:"Solicitação inválida."},{status:403});
+  if (!hasSameOrigin(request)) return Response.json({error:"Solicitação inválida."},{status:403});
   const form = await request.formData();
   const file = form.get("file");
   if (!(file instanceof File)) return Response.json({error:"Selecione um arquivo PDF fictício."},{status:400});

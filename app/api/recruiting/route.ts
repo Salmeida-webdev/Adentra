@@ -2,6 +2,7 @@
 import { getAdentraSession } from "../../adentra-session";
 import { database, type Database, type PreparedStatement } from "../../../lib/database";
 import { deleteResume } from "../../../lib/resume-store";
+import { hasSameOrigin } from "../../../lib/request-origin";
 
 type Role = "admin" | "recruiter" | "manager" | "candidate";
 type Actor = { id: string; name: string; email: string; role: Role; previousRole: string | null };
@@ -90,7 +91,7 @@ async function seed(db: D1, actor: Actor) {
       .bind(v.id, v.slug, v.title, v.area, v.manager, v.description, v.location, v.workMode, v.contractType, v.salaryMin, v.salaryMax, v.status, JSON.stringify(v.requirements), JSON.stringify(v.stages), "demo-seed", dateAgo(v.days)));
   }
   for (const c of demoCandidates) {
-    work.push(db.prepare(`INSERT OR IGNORE INTO candidates (id, full_name, email, phone, city, current_role, experience_years, skills_json, experience_json, education, summary, avatar, created_at)
+    work.push(db.prepare(`INSERT OR IGNORE INTO candidates (id, full_name, email, phone, city, "current_role", experience_years, skills_json, experience_json, education, summary, avatar, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .bind(c.id, c.name, c.email, c.phone, c.city, c.role, c.years, JSON.stringify(c.skills), JSON.stringify(c.experience), c.education, c.summary, c.avatar, dateAgo(c.days)));
   }
@@ -219,8 +220,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   let body: Body = {};
   try {
-    const origin = request.headers.get("origin");
-    if (origin && origin !== new URL(request.url).origin) return json({error:"Solicitação inválida."},403);
+    if (!hasSameOrigin(request)) return json({error:"Solicitação inválida."},403);
     body = await request.json() as Body;
     const db = database();
     const action = text(body.action, 50);
@@ -257,11 +257,11 @@ export async function POST(request: Request) {
       const candidate = await db.prepare("SELECT id FROM candidates WHERE email = ?").bind(email).first<{id:string}>();
       let candidateId = candidate?.id;
       if (candidateId) {
-        await db.prepare("UPDATE candidates SET full_name = ?, phone = ?, city = ?, current_role = ?, experience_years = ?, skills_json = ?, education = ?, summary = ?, resume_key = COALESCE(?, resume_key), resume_name = COALESCE(?, resume_name), updated_at = CURRENT_TIMESTAMP WHERE id = ?")
+        await db.prepare('UPDATE candidates SET full_name = ?, phone = ?, city = ?, "current_role" = ?, experience_years = ?, skills_json = ?, education = ?, summary = ?, resume_key = COALESCE(?, resume_key), resume_name = COALESCE(?, resume_name), updated_at = CURRENT_TIMESTAMP WHERE id = ?')
           .bind(name,phone,city,role,years,JSON.stringify(skills),education,summary,resumeKey || null,resumeName || null,candidateId).run();
       } else {
         candidateId = crypto.randomUUID();
-        await db.prepare("INSERT INTO candidates (id, full_name, email, phone, city, current_role, experience_years, skills_json, experience_json, education, summary, avatar, resume_key, resume_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, '', ?, ?)")
+        await db.prepare(`INSERT INTO candidates (id, full_name, email, phone, city, "current_role", experience_years, skills_json, experience_json, education, summary, avatar, resume_key, resume_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, '', ?, ?)`)
           .bind(candidateId,name,email,phone,city,role,years,JSON.stringify(skills),education,summary,resumeKey||null,resumeName||null).run();
       }
       const applicationId = crypto.randomUUID();
